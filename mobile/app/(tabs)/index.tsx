@@ -25,6 +25,13 @@ import { LiveShareModal } from "../../src/components/LiveShareModal";
 import { ReportHazardModal } from "../../src/components/ReportHazardModal";
 import { generateSecureUUID } from "../../src/utils/uuid";
 import {
+  emergencyContactsService,
+  EmergencyContact,
+  buildSOSBroadcastMessage,
+  sendWhatsAppToPhone,
+  sendSMSToPhones,
+} from "../../src/services/emergency-contacts";
+import {
   safetyRadarService,
   AreaSafetyScore,
   CrowdZone,
@@ -47,6 +54,7 @@ export default function HomeScreen() {
   const [crowdZones, setCrowdZones] = useState<CrowdZone[]>(DEFAULT_CROWD_ZONES);
   const [hazards, setHazards] = useState<SafetyHazardReport[]>([]);
   const [safetyScore, setSafetyScore] = useState<AreaSafetyScore | null>(null);
+  const [emergencyContacts, setEmergencyContacts] = useState<EmergencyContact[]>([]);
 
   // Developer Failure State Simulators
   const [noInternet, setNoInternet] = useState(false);
@@ -89,6 +97,7 @@ export default function HomeScreen() {
       }
     };
     initRadar();
+    emergencyContactsService.getContacts().then(setEmergencyContacts);
 
     return () => {
       if (soundRef.current) {
@@ -423,7 +432,9 @@ export default function HomeScreen() {
       ) : activeIncident ? (
         <View style={[styles.statusBanner, styles.activeBanner]}>
           <Text style={styles.bannerTitle}>🚨 SOS Alert Broadcasted</Text>
-          <Text style={styles.bannerSub}>Escalating push notifications to 4 guardians...</Text>
+          <Text style={styles.bannerSub}>
+            Ready to notify {emergencyContacts.length} saved contact{emergencyContacts.length === 1 ? "" : "s"} ({emergencyContacts.map((c) => c.name).join(", ") || "Guardians"})
+          </Text>
         </View>
       ) : (
         <View style={styles.statusBanner}>
@@ -451,11 +462,39 @@ export default function HomeScreen() {
         </Pressable>
       </View>
 
-      {/* Active Incident Resolve Option */}
+      {/* Active Incident Resolve + Direct WhatsApp/SMS Alert Bar */}
       {activeIncident && activeIncident.status !== "resolved" && (
-        <TouchableOpacity onPress={handleResolveIncident} style={styles.resolveBtn}>
-          <Text style={styles.resolveBtnText}>✅ Mark Myself Safe & Resolve SOS</Text>
-        </TouchableOpacity>
+        <View style={styles.activeSosActionsBox}>
+          <View style={styles.sosShareRow}>
+            <TouchableOpacity
+              onPress={async () => {
+                const list = emergencyContacts.length > 0 ? emergencyContacts : await emergencyContactsService.getContacts();
+                const msg = buildSOSBroadcastMessage({
+                  latitude: location?.latitude ?? 28.6139,
+                  longitude: location?.longitude ?? 77.2090,
+                  incidentId: activeIncident.id,
+                  isSosActive: true,
+                  senderName: userDisplayName,
+                });
+                await sendSMSToPhones(list.map((c) => c.phone), msg);
+              }}
+              style={[styles.sosDirectBtn, styles.sosSmsDirectBtn]}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.sosDirectBtnText}>✉️ SMS Contacts ({emergencyContacts.length})</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => setShowLiveShareModal(true)}
+              style={[styles.sosDirectBtn, styles.sosWaDirectBtn]}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.sosDirectBtnText}>💬 WhatsApp Contacts</Text>
+            </TouchableOpacity>
+          </View>
+          <TouchableOpacity onPress={handleResolveIncident} style={styles.resolveBtn}>
+            <Text style={styles.resolveBtnText}>✅ Mark Myself Safe & Resolve SOS</Text>
+          </TouchableOpacity>
+        </View>
       )}
 
       {/* 4 Quick Action Cards Grid (2x2) */}
@@ -641,6 +680,7 @@ export default function HomeScreen() {
         visible={showLiveShareModal}
         onClose={() => setShowLiveShareModal(false)}
         incidentId={activeIncident?.id}
+        isSosActive={!!activeIncident && activeIncident.status !== "resolved"}
         latitude={location?.latitude || 28.6139}
         longitude={location?.longitude || 77.2090}
       />
@@ -837,6 +877,32 @@ const styles = StyleSheet.create({
     color: "#d1fae5",
     fontWeight: "800",
     fontSize: 14
+  },
+  activeSosActionsBox: {
+    marginVertical: 8,
+    gap: 8
+  },
+  sosShareRow: {
+    flexDirection: "row",
+    gap: 10
+  },
+  sosDirectBtn: {
+    flex: 1,
+    paddingVertical: 13,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  sosSmsDirectBtn: {
+    backgroundColor: "#0369a1"
+  },
+  sosWaDirectBtn: {
+    backgroundColor: "#15803d"
+  },
+  sosDirectBtnText: {
+    color: "#ffffff",
+    fontWeight: "900",
+    fontSize: 13
   },
   quickGrid: {
     flexDirection: "row",

@@ -14,12 +14,14 @@ import * as Location from "expo-location";
 import { createJourneyAPI, fetchJourneysAPI, checkInJourneyAPI, completeJourneyAPI, cancelJourneyAPI } from "../../src/services/api";
 import { SafetyMap } from "../../src/components/SafetyMap";
 import { safetyRadarService, SafeRouteOption, DEFAULT_CROWD_ZONES } from "../../src/services/safety-radar";
+import { emergencyContactsService, EmergencyContact } from "../../src/services/emergency-contacts";
 
 export default function JourneyScreen() {
   const router = useRouter();
   const [destination, setDestination] = useState("Connaught Place Market");
   const [etaMinutes, setEtaMinutes] = useState("25");
-  const [selectedGuardian, setSelectedGuardian] = useState<string>("Mom");
+  const [selectedGuardian, setSelectedGuardian] = useState<string>("Bhagyesh Bro");
+  const [contacts, setContacts] = useState<EmergencyContact[]>([]);
   const [journeys, setJourneys] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [fetchError, setFetchError] = useState<string | null>(null);
@@ -41,6 +43,12 @@ export default function JourneyScreen() {
 
   useEffect(() => {
     loadJourneys();
+    emergencyContactsService.getContacts().then((list) => {
+      setContacts(list);
+      if (list.length > 0) {
+        setSelectedGuardian(list[0].name);
+      }
+    });
     Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced })
       .then((loc) => setLocation(loc.coords))
       .catch(() => {});
@@ -94,11 +102,11 @@ export default function JourneyScreen() {
   };
 
 
-  const guardians = [
-    { id: "mom", name: "Mom (Mother)", isDefault: true },
-    { id: "sister", name: "Sister (Pooja) (Sister)", isDefault: false },
-    { id: "papa", name: "Papa (Father)", isDefault: false }
-  ];
+  const guardians = contacts.map((c, idx) => ({
+    id: c.id,
+    name: `${c.name} (${c.phone})`,
+    isDefault: idx === 0,
+  }));
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
@@ -197,7 +205,7 @@ export default function JourneyScreen() {
         <Text style={styles.label}>Notify Trusted Guardian</Text>
         <View style={styles.guardianList}>
           {guardians.map((g) => {
-            const isSelected = selectedGuardian === g.name || (selectedGuardian === "Mom" && g.id === "mom");
+            const isSelected = selectedGuardian === g.name || (g.isDefault && !guardians.some((item) => item.name === selectedGuardian));
             return (
               <TouchableOpacity
                 key={g.id}

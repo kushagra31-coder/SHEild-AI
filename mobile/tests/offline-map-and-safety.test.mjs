@@ -511,3 +511,41 @@ describe("Duplicate SOS In-Flight Suppression", () => {
   });
 });
 
+// 16. Real Emergency Contacts Normalization & WhatsApp/SMS URI Formatting
+describe("Emergency Contacts & WhatsApp/SMS Broadcast Formatting", () => {
+  function normalizePhoneNumber(rawInput) {
+    const trimmed = (rawInput || "").trim();
+    if (!trimmed) return "";
+    const hasPlus = trimmed.startsWith("+");
+    const digits = trimmed.replace(/\D/g, "");
+    if (!digits) return "";
+    if (hasPlus) return `+${digits}`;
+    if (digits.length === 11 && digits.startsWith("0")) return `+91${digits.slice(1)}`;
+    if (digits.length === 10) return `+91${digits}`;
+    if (digits.length === 12 && digits.startsWith("91")) return `+${digits}`;
+    return `+${digits}`;
+  }
+
+  function getWhatsAppDigits(phone) {
+    return normalizePhoneNumber(phone).replace(/\D/g, "");
+  }
+
+  it("normalizes Bhagyesh Bro and Kushagra Brother phone numbers to E.164", () => {
+    assert.equal(normalizePhoneNumber("9302266309"), "+919302266309");
+    assert.equal(normalizePhoneNumber("8435841607"), "+918435841607");
+    assert.equal(normalizePhoneNumber("+91 93022-66309"), "+919302266309");
+    assert.equal(normalizePhoneNumber("08435841607"), "+918435841607");
+  });
+
+  it("formats direct WhatsApp digits without '+' and Android multi-recipient SMS URI", () => {
+    const waDigits = getWhatsAppDigits("9302266309");
+    assert.equal(waDigits, "919302266309");
+    const waUrl = `whatsapp://send?phone=${waDigits}&text=${encodeURIComponent("SOS Help")}`;
+    assert.ok(waUrl.startsWith("whatsapp://send?phone=919302266309&text="));
+
+    const phones = [normalizePhoneNumber("9302266309"), normalizePhoneNumber("8435841607")];
+    const smsUrl = `sms:${phones.join(",")}?body=${encodeURIComponent("SOS Help")}`;
+    assert.equal(smsUrl, "sms:+919302266309,+918435841607?body=SOS%20Help");
+  });
+});
+
