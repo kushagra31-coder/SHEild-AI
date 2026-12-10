@@ -1,15 +1,7 @@
-import React, { useRef, useMemo, useEffect, useState } from "react";
+import React, { useRef, useMemo, useEffect } from "react";
 import { View, StyleSheet, Platform, Text, TouchableOpacity } from "react-native";
+import MapView, { Circle, Marker, Polyline, PROVIDER_GOOGLE } from "react-native-maps";
 import { CrowdZone, SafetyHazardReport } from "../services/safety-radar";
-import { getEffectiveMapConfig, offlineMapManager } from "../services/offline-map-manager";
-
-import {
-  Map,
-  Camera,
-  GeoJSONSource,
-  Layer,
-  Marker,
-} from "@maplibre/maplibre-react-native";
 
 interface SafetyMapProps {
   latitude?: number | null;
@@ -20,6 +12,8 @@ interface SafetyMapProps {
   showRoute?: boolean;
   routeType?: "SAFEST" | "FASTEST";
   isSosActive?: boolean;
+  isNormalSharing?: boolean;
+  sharingOffMessage?: string;
   height?: number;
   onOpenMapManager?: () => void;
 }
@@ -33,123 +27,87 @@ export const SafetyMap: React.FC<SafetyMapProps> = ({
   showRoute = false,
   routeType = "SAFEST",
   isSosActive = false,
+  isNormalSharing = false,
+  sharingOffMessage,
   height = 280,
   onOpenMapManager,
 }) => {
-  const mapConfig = useMemo(() => getEffectiveMapConfig(), []);
-  const cameraRef = useRef<any>(null);
-  const [offlineStatus, setOfflineStatus] = useState<{ isCovered: boolean; regionName?: string }>({
-    isCovered: false,
-  });
-
+  const mapRef = useRef<MapView | null>(null);
   const hasCoords = typeof latitude === "number" && typeof longitude === "number";
-  // GeoJSON standard: [longitude, latitude]
-  const userLngLat: [number, number] = useMemo(() => {
-    if (hasCoords) return [longitude as number, latitude as number];
-    return [77.209, 28.6139]; // default visual center if locating
-  }, [latitude, longitude, hasCoords]);
 
-  // Check offline coverage whenever coordinates change
-  useEffect(() => {
-    let isMounted = true;
-    if (hasCoords) {
-      offlineMapManager.isLocationCoveredOffline(longitude as number, latitude as number).then((res) => {
-        if (isMounted) setOfflineStatus(res);
-      });
-    }
-    return () => {
-      isMounted = false;
-    };
-  }, [latitude, longitude, hasCoords]);
-
-  // GeoJSON Features for Crowd Zones (density circles)
-  const crowdZonesGeoJSON = useMemo(() => {
+  const region = useMemo(() => {
     return {
-      type: "FeatureCollection" as const,
-      features: crowdZones.map((z) => ({
-        type: "Feature" as const,
-        geometry: {
-          type: "Point" as const,
-          coordinates: [z.longitude, z.latitude], // [lng, lat]
-        },
-        properties: {
-          id: z.id,
-          name: z.name,
-          color: z.densityLevel === "HIGH" ? "#10b981" : z.densityLevel === "MODERATE" ? "#f59e0b" : "#ef4444",
-          densityLabel: z.densityLabel,
-          score: z.score,
-        },
-      })),
+      latitude: hasCoords ? (latitude as number) : 28.6139,
+      longitude: hasCoords ? (longitude as number) : 77.209,
+      latitudeDelta: 0.008,
+      longitudeDelta: 0.008,
     };
-  }, [crowdZones]);
+  }, [latitude, longitude, hasCoords]);
 
-  // GeoJSON Route Line (Safest vs Fastest)
-  const routeGeoJSON = useMemo(() => {
-    const [lon, lat] = userLngLat;
+  useEffect(() => {
+    if (Platform.OS !== "web" && hasCoords && mapRef.current) {
+      mapRef.current.animateToRegion(
+        {
+          latitude: latitude as number,
+          longitude: longitude as number,
+          latitudeDelta: 0.008,
+          longitudeDelta: 0.008,
+        },
+        450
+      );
+    }
+  }, [latitude, longitude, hasCoords]);
+
+  const routeCoordinates = useMemo(() => {
+    const lat = hasCoords ? (latitude as number) : 28.6139;
+    const lon = hasCoords ? (longitude as number) : 77.209;
     const isSafe = routeType === "SAFEST";
-
-    const coordinates = isSafe
+    return isSafe
       ? [
-          [lon, lat],
-          [lon + 0.002, lat + 0.003],
-          [lon + 0.005, lat + 0.007],
-          [lon + 0.008, lat + 0.011],
+          { latitude: lat, longitude: lon },
+          { latitude: lat + 0.003, longitude: lon + 0.002 },
+          { latitude: lat + 0.007, longitude: lon + 0.005 },
+          { latitude: lat + 0.011, longitude: lon + 0.008 },
         ]
       : [
-          [lon, lat],
-          [lon + 0.001, lat + 0.004],
-          [lon + 0.003, lat + 0.008],
-          [lon + 0.008, lat + 0.011],
+          { latitude: lat, longitude: lon },
+          { latitude: lat + 0.004, longitude: lon + 0.001 },
+          { latitude: lat + 0.008, longitude: lon + 0.003 },
+          { latitude: lat + 0.011, longitude: lon + 0.008 },
         ];
+  }, [latitude, longitude, hasCoords, routeType]);
 
-    return {
-      type: "FeatureCollection" as const,
-      features: [
-        {
-          type: "Feature" as const,
-          geometry: {
-            type: "LineString" as const,
-            coordinates,
-          },
-          properties: {
-            color: isSafe ? "#34d399" : "#f59e0b",
-          },
-        },
-      ],
-    };
-  }, [userLngLat, routeType]);
-
-  // Render Web platform fallback
-  if (Platform.OS === "web" || !Map) {
+  if (!hasCoords && sharingOffMessage) {
     return (
       <View style={[styles.container, { height }]}>
         <View style={styles.webFallbackContainer}>
-          <Text style={styles.webFallbackTitle}>🗺️ SHEild AI Vector Safety Radar</Text>
+          <Text style={styles.webFallbackTitle}>🛡️ Location Sharing is Off</Text>
+          <Text style={styles.webFallbackSub}>{sharingOffMessage}</Text>
+        </View>
+      </View>
+    );
+  }
+
+  if (Platform.OS === "web") {
+    return (
+      <View style={[styles.container, { height }]}>
+        <View style={styles.webFallbackContainer}>
+          <Text style={styles.webFallbackTitle}>🗺️ Google Maps Live Radar (Android Native)</Text>
           <Text style={styles.webFallbackSub}>
-            Native MapLibre GL engine active on Android & iOS builds.
+            react-native-maps (PROVIDER_GOOGLE) renders on Android development builds.
           </Text>
           <View style={styles.webCoordsBadge}>
             <Text style={styles.webCoordsText}>
               {hasCoords
-                ? `📍 GPS: ${latitude?.toFixed(4)}, ${longitude?.toFixed(4)} (±${accuracy}m)`
-                : "📍 GPS: Locating Device..."}
+                ? `GPS: ${latitude?.toFixed(5)}, ${longitude?.toFixed(5)} (±${Math.round(accuracy)}m)`
+                : "GPS: Awaiting active sharing or SOS"}
             </Text>
           </View>
-          {offlineStatus.isCovered ? (
-            <Text style={styles.webOfflineNotice}>🟢 Offline Tile Pack Active: {offlineStatus.regionName}</Text>
-          ) : (
-            <Text style={styles.webOfflineNotice}>🟡 Map Ready for Local Download ({mapConfig.providerName})</Text>
-          )}
         </View>
-
         <View style={styles.badgeOverlay}>
-          <Text style={styles.badgeText}>
-            {isSosActive ? "🚨 SOS ACTIVE" : offlineStatus.isCovered ? "🟢 OFFLINE READY" : "🟢 MAPLIBRE NATIVE"}
+          <Text style={[styles.badgeText, isSosActive && styles.badgeTextSos]}>
+            {isSosActive ? "🚨 SOS LIVE" : isNormalSharing ? "🟢 SHARING LIVE" : "⏸️ STANDBY"}
           </Text>
-        </View>
-
-        <View style={styles.attributionBadge}>
-          <Text style={styles.attributionText}>{mapConfig.attribution}</Text>
         </View>
       </View>
     );
@@ -157,99 +115,86 @@ export const SafetyMap: React.FC<SafetyMapProps> = ({
 
   return (
     <View style={[styles.container, { height }]}>
-      <Map
+      <MapView
+        ref={mapRef}
         style={styles.map}
-        mapStyle={mapConfig.styleUrl}
-        logo={false}
-        attribution={false}
-        compass={true}
-        compassPosition={{ top: 8, right: 8 }}
+        provider={Platform.OS === "android" ? PROVIDER_GOOGLE : undefined}
+        initialRegion={region}
+        showsCompass={true}
+        toolbarEnabled={false}
       >
-        <Camera
-          ref={cameraRef}
-          initialViewState={{
-            center: userLngLat,
-            zoom: 14,
-          }}
-          center={userLngLat}
-          zoom={14}
-        />
-
-        {/* Crowd Density Footfall Zones */}
-        <GeoJSONSource id="crowd-zones-source" data={crowdZonesGeoJSON}>
-          <Layer
-            id="crowd-zones-layer"
-            type="circle"
-            style={{
-              circleRadius: 28,
-              circleColor: ["get", "color"],
-              circleOpacity: 0.22,
-              circleStrokeColor: ["get", "color"],
-              circleStrokeWidth: 1.5,
-            }}
-          />
-        </GeoJSONSource>
-
-        {/* Safe Journey Navigation Polyline */}
-        {showRoute && (
-          <GeoJSONSource id="route-corridor-source" data={routeGeoJSON}>
-            <Layer
-              id="route-corridor-layer"
-              type="line"
-              style={{
-                lineColor: ["get", "color"],
-                lineWidth: 4.5,
-                lineOpacity: 0.85,
-              }}
-            />
-          </GeoJSONSource>
-        )}
-
-        {/* Community Hazard Markers */}
-        {hazards.map((h) => {
-          const emoji =
-            h.type === "POLICE_BOOTH"
-              ? "👮"
-              : h.type === "SAFE_HAVEN"
-              ? "🏥"
-              : h.type === "DARK_STREET"
-              ? "💡"
-              : "🚨";
+        {crowdZones.map((zone) => {
+          const color =
+            zone.densityLevel === "HIGH"
+              ? "rgba(16, 185, 129, 0.22)"
+              : zone.densityLevel === "MODERATE"
+              ? "rgba(245, 158, 11, 0.22)"
+              : "rgba(239, 68, 68, 0.22)";
+          const stroke =
+            zone.densityLevel === "HIGH"
+              ? "#10b981"
+              : zone.densityLevel === "MODERATE"
+              ? "#f59e0b"
+              : "#ef4444";
           return (
-            <Marker key={h.id} id={h.id} lngLat={[h.longitude, h.latitude]}>
-              <View style={styles.hazardMarker}>
-                <Text style={styles.hazardEmoji}>{emoji}</Text>
-              </View>
-            </Marker>
+            <Circle
+              key={zone.id}
+              center={{ latitude: zone.latitude, longitude: zone.longitude }}
+              radius={140}
+              fillColor={color}
+              strokeColor={stroke}
+              strokeWidth={1.5}
+            />
           );
         })}
 
-        {/* Live User Pulsing Location Marker */}
-        {hasCoords && (
-          <Marker id="user-location-pulse" lngLat={userLngLat}>
-            <View style={[styles.pulsePin, isSosActive && styles.pulsePinSos]}>
-              <View style={styles.innerDot} />
-            </View>
-          </Marker>
+        {showRoute && (
+          <Polyline
+            coordinates={routeCoordinates}
+            strokeColor={routeType === "SAFEST" ? "#34d399" : "#f59e0b"}
+            strokeWidth={4}
+          />
         )}
-      </Map>
 
-      {/* Dynamic Status Banner Overlay */}
+        {hazards.map((h) => (
+          <Marker
+            key={h.id}
+            coordinate={{ latitude: h.latitude, longitude: h.longitude }}
+            title={h.type}
+            description={h.description}
+            pinColor={h.type === "POLICE_BOOTH" ? "#38bdf8" : "#f59e0b"}
+          />
+        ))}
+
+        {hasCoords && (
+          <>
+            <Circle
+              center={{ latitude: latitude as number, longitude: longitude as number }}
+              radius={Math.max(accuracy || 12, 10)}
+              fillColor={isSosActive ? "rgba(239, 68, 68, 0.20)" : "rgba(56, 189, 248, 0.20)"}
+              strokeColor={isSosActive ? "#ef4444" : "#38bdf8"}
+              strokeWidth={1.5}
+            />
+            <Marker
+              coordinate={{ latitude: latitude as number, longitude: longitude as number }}
+              title={isSosActive ? "SOS Active Position" : "Your Live Position"}
+              description={`Accuracy ±${Math.round(accuracy)}m`}
+              pinColor={isSosActive ? "#ef4444" : "#10b981"}
+            />
+          </>
+        )}
+      </MapView>
+
       <View style={styles.badgeOverlay}>
         <TouchableOpacity activeOpacity={0.8} onPress={onOpenMapManager}>
           <Text style={[styles.badgeText, isSosActive && styles.badgeTextSos]}>
             {isSosActive
               ? "🚨 SOS EMERGENCY ACTIVE"
-              : offlineStatus.isCovered
-              ? `🟢 OFFLINE: ${offlineStatus.regionName}`
-              : "🗺️ OFFLINE MAP MANAGER ⚙️"}
+              : isNormalSharing
+              ? "🟢 GUARDIAN SHARING LIVE"
+              : "🗺️ GOOGLE MAPS READY"}
           </Text>
         </TouchableOpacity>
-      </View>
-
-      {/* Legal Attribution Notice (Required by OSM / ODbL & MapLibre) */}
-      <View style={styles.attributionBadge}>
-        <Text style={styles.attributionText}>{mapConfig.attribution}</Text>
       </View>
     </View>
   );
@@ -267,39 +212,6 @@ const styles = StyleSheet.create({
   },
   map: {
     flex: 1,
-  },
-  pulsePin: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    backgroundColor: "rgba(236, 72, 153, 0.4)",
-    borderWidth: 2,
-    borderColor: "#ec4899",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  pulsePinSos: {
-    backgroundColor: "rgba(239, 68, 68, 0.5)",
-    borderColor: "#ef4444",
-  },
-  innerDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: "#FFFFFF",
-  },
-  hazardMarker: {
-    backgroundColor: "#0f172a",
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    borderWidth: 1.5,
-    borderColor: "#38bdf8",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  hazardEmoji: {
-    fontSize: 14,
   },
   badgeOverlay: {
     position: "absolute",
@@ -322,21 +234,6 @@ const styles = StyleSheet.create({
   badgeTextSos: {
     color: "#ef4444",
   },
-  attributionBadge: {
-    position: "absolute",
-    bottom: 6,
-    right: 8,
-    backgroundColor: "rgba(8, 13, 26, 0.85)",
-    paddingHorizontal: 6,
-    paddingVertical: 3,
-    borderRadius: 4,
-    zIndex: 10,
-  },
-  attributionText: {
-    color: "#64748b",
-    fontSize: 9,
-    fontWeight: "600",
-  },
   webFallbackContainer: {
     flex: 1,
     alignItems: "center",
@@ -349,6 +246,7 @@ const styles = StyleSheet.create({
     fontWeight: "800",
     fontSize: 15,
     marginBottom: 6,
+    textAlign: "center",
   },
   webFallbackSub: {
     color: "#94a3b8",
@@ -367,11 +265,6 @@ const styles = StyleSheet.create({
   },
   webCoordsText: {
     color: "#38bdf8",
-    fontSize: 11,
-    fontWeight: "700",
-  },
-  webOfflineNotice: {
-    color: "#34d399",
     fontSize: 11,
     fontWeight: "700",
   },

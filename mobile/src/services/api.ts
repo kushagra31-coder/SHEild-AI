@@ -275,9 +275,92 @@ export async function fetchIncidentsHistoryAPI(): Promise<IncidentResponse[]> {
       headers: { ...authHeader }
     });
     if (!res.ok) return [];
-    return await res.json();
+    const data = await res.json();
+    return Array.isArray(data) ? data : (Array.isArray(data?.items) ? data.items : []);
   } catch (err) {
     console.warn("[API] fetchIncidentsHistoryAPI request failed:", err);
     return [];
+  }
+}
+
+export type LiveSharingMode = "off" | "normal" | "emergency";
+
+export interface LiveLocationRecord {
+  user_id: string;
+  incident_id?: string | null;
+  mode: LiveSharingMode;
+  is_sharing: boolean;
+  latitude?: number | null;
+  longitude?: number | null;
+  accuracy_m?: number | null;
+  recorded_at?: string | null;
+  server_received_at: string;
+  updated_at: string;
+}
+
+export interface LiveLocationUpsertPayload {
+  latitude: number;
+  longitude: number;
+  accuracy_m?: number | null;
+  recorded_at: string;
+  mode: "normal" | "emergency";
+  incident_id?: string | null;
+}
+
+export async function fetchLiveLocationStatusAPI(): Promise<LiveLocationRecord | null> {
+  try {
+    const authHeader = await getAuthHeader();
+    if (!authHeader.Authorization) return null;
+    const res = await fetchWithTimeout(`${API_BASE_URL}/locations/live/status`, {
+      headers: { ...authHeader },
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+export async function setLiveSharingAPI(enabled: boolean): Promise<{ ok: boolean; status: number; data?: LiveLocationRecord }> {
+  try {
+    const authHeader = await getAuthHeader();
+    if (!authHeader.Authorization) return { ok: false, status: 401 };
+    const res = await fetchWithTimeout(`${API_BASE_URL}/locations/live/sharing`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...authHeader,
+      },
+      body: JSON.stringify({ enabled }),
+    });
+    if (!res.ok) return { ok: false, status: res.status };
+    return { ok: true, status: res.status, data: await res.json() };
+  } catch {
+    return { ok: false, status: 0 };
+  }
+}
+
+export async function upsertLiveLocationAPI(
+  payload: LiveLocationUpsertPayload
+): Promise<{ ok: boolean; status: number; data?: LiveLocationRecord }> {
+  try {
+    const authHeader = await getAuthHeader();
+    if (!authHeader.Authorization) return { ok: false, status: 401 };
+    const res = await fetchWithTimeout(
+      `${API_BASE_URL}/locations/live`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...authHeader,
+        },
+        body: JSON.stringify(payload),
+      },
+      5000
+    );
+    if (!res.ok) return { ok: false, status: res.status };
+    return { ok: true, status: res.status, data: await res.json() };
+  } catch {
+    return { ok: false, status: 0 };
   }
 }

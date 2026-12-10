@@ -511,3 +511,90 @@ describe("Duplicate SOS In-Flight Suppression", () => {
   });
 });
 
+// 16. Real Emergency Contacts Normalization & WhatsApp/SMS URI Formatting
+describe("Emergency Contacts & WhatsApp/SMS Broadcast Formatting", () => {
+  function normalizePhoneNumber(rawInput) {
+    const trimmed = (rawInput || "").trim();
+    if (!trimmed) return "";
+    const hasPlus = trimmed.startsWith("+");
+    const digits = trimmed.replace(/\D/g, "");
+    if (!digits) return "";
+    if (hasPlus) return `+${digits}`;
+    if (digits.length === 11 && digits.startsWith("0")) return `+91${digits.slice(1)}`;
+    if (digits.length === 10) return `+91${digits}`;
+    if (digits.length === 12 && digits.startsWith("91")) return `+${digits}`;
+    return `+${digits}`;
+  }
+
+  function getWhatsAppDigits(phone) {
+    return normalizePhoneNumber(phone).replace(/\D/g, "");
+  }
+
+  it("normalizes Bhagyesh Bro and Kushagra Brother phone numbers to E.164", () => {
+    assert.equal(normalizePhoneNumber("9302266309"), "+919302266309");
+    assert.equal(normalizePhoneNumber("8435841607"), "+918435841607");
+    assert.equal(normalizePhoneNumber("+91 93022-66309"), "+919302266309");
+    assert.equal(normalizePhoneNumber("08435841607"), "+918435841607");
+  });
+
+  it("formats direct WhatsApp digits without '+' and Android multi-recipient SMS URI", () => {
+    const waDigits = getWhatsAppDigits("9302266309");
+    assert.equal(waDigits, "919302266309");
+    const waUrl = `whatsapp://send?phone=${waDigits}&text=${encodeURIComponent("SOS Help")}`;
+    assert.ok(waUrl.startsWith("whatsapp://send?phone=919302266309&text="));
+
+    const phones = [normalizePhoneNumber("9302266309"), normalizePhoneNumber("8435841607")];
+    const smsUrl = `sms:${phones.join(",")}?body=${encodeURIComponent("SOS Help")}`;
+    assert.equal(smsUrl, "sms:+919302266309,+918435841607?body=SOS%20Help");
+  });
+});
+
+// 17. Emergency & Normal Live Location Collection Rules & Newest-Fix Retention
+describe("Live Location Sharing State & Newest-Fix Queue", () => {
+  function shouldCollectLocation(sosActive, normalSharingEnabled) {
+    return Boolean(sosActive || normalSharingEnabled);
+  }
+
+  function pickNewerFix(current, candidate) {
+    if (!current) return candidate;
+    const currentMs = Date.parse(current.recorded_at);
+    const candidateMs = Date.parse(candidate.recorded_at);
+    if (Number.isNaN(currentMs) || candidateMs >= currentMs) return candidate;
+    return current;
+  }
+
+  function getBackoffMs(attempt) {
+    const clamped = Math.max(0, Math.min(attempt, 4));
+    return Math.min(30000, 2000 * Math.pow(2, clamped));
+  }
+
+  it("never collects GPS when both SOS and normal sharing toggle are OFF", () => {
+    assert.equal(shouldCollectLocation(false, false), false);
+    assert.equal(shouldCollectLocation(true, false), true);
+    assert.equal(shouldCollectLocation(false, true), true);
+    assert.equal(shouldCollectLocation(true, true), true);
+  });
+
+  it("retains only the newest unsent fix during network outages", () => {
+    const older = { latitude: 28.61, longitude: 77.20, recorded_at: "2026-12-09T10:00:00.000Z" };
+    const newer = { latitude: 28.62, longitude: 77.21, recorded_at: "2026-12-09T10:00:15.000Z" };
+
+    let pending = pickNewerFix(null, older);
+    pending = pickNewerFix(pending, newer);
+    assert.equal(pending.latitude, 28.62);
+
+    // Out-of-order older fix must not overwrite newer fix
+    pending = pickNewerFix(pending, older);
+    assert.equal(pending.latitude, 28.62);
+  });
+
+  it("caps exponential retry backoff at 30 seconds", () => {
+    assert.equal(getBackoffMs(0), 2000);
+    assert.equal(getBackoffMs(1), 4000);
+    assert.equal(getBackoffMs(2), 8000);
+    assert.equal(getBackoffMs(3), 16000);
+    assert.equal(getBackoffMs(4), 30000);
+    assert.equal(getBackoffMs(10), 30000);
+  });
+});
+

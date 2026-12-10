@@ -19,8 +19,23 @@ declare module 'expo-location' {
     };
     timestamp: number;
   }
-  export function requestForegroundPermissionsAsync(): Promise<{ status: string }>;
+  export interface LocationPermissionResponse {
+    status: string;
+    canAskAgain?: boolean;
+    granted?: boolean;
+  }
+  export interface LocationSubscription {
+    remove(): void;
+  }
+  export function hasServicesEnabledAsync(): Promise<boolean>;
+  export function getForegroundPermissionsAsync(): Promise<LocationPermissionResponse>;
+  export function requestForegroundPermissionsAsync(): Promise<LocationPermissionResponse>;
   export function getCurrentPositionAsync(options?: { accuracy?: Accuracy }): Promise<LocationObject>;
+  export function getLastKnownPositionAsync(options?: { maxAge?: number; requiredAccuracy?: number }): Promise<LocationObject | null>;
+  export function watchPositionAsync(
+    options: { accuracy?: Accuracy; timeInterval?: number; distanceInterval?: number },
+    callback: (location: LocationObject) => void
+  ): Promise<LocationSubscription>;
 }
 
 declare module 'expo-av' {

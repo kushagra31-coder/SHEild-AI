@@ -6,9 +6,11 @@ interface CardNavProps {
   onNavigate: (route: string) => void;
   theme: "dark" | "light";
   onToggleTheme: () => void;
+  userEmail?: string | null;
+  onSignOut?: () => void;
 }
 
-export const CardNav: React.FC<CardNavProps> = ({ activeRoute, onNavigate, theme, onToggleTheme }) => {
+export const CardNav: React.FC<CardNavProps> = ({ activeRoute, onNavigate, theme, onToggleTheme, userEmail, onSignOut }) => {
   const [isOpen, setIsOpen] = useState(false);
   const navRef = useRef<HTMLDivElement>(null);
 
@@ -118,6 +120,24 @@ export const CardNav: React.FC<CardNavProps> = ({ activeRoute, onNavigate, theme
           >
             {theme === "dark" ? "☀️ Light" : "🌙 Dark"}
           </button>
+
+          {userEmail && onSignOut && (
+            <button
+              onClick={onSignOut}
+              className="focus-ring"
+              title={`Signed in as ${userEmail}`}
+              style={{
+                padding: "8px 12px",
+                borderRadius: "var(--radius-md)",
+                border: "1px solid var(--color-border)",
+                color: "var(--color-text-secondary)",
+                fontSize: "12px",
+                fontWeight: 600,
+              }}
+            >
+              Sign Out
+            </button>
+          )}
 
           {/* Mobile Menu Toggle Button */}
           <button

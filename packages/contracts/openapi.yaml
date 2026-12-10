@@ -626,6 +626,76 @@ paths:
         '404': { $ref: '#/components/responses/NotFoundError' }
         '409': { description: Journey is already in a different terminal state. }
 
+  /locations/live/status:
+    get:
+      summary: Get caller's live location sharing state
+      operationId: getMyLiveLocationStatus
+      tags: [Live Locations]
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: Current sharing status and latest stored coordinates.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LiveLocationResponse' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+
+  /locations/live/sharing:
+    post:
+      summary: Toggle normal-mode live location sharing on or off
+      operationId: setLiveLocationSharing
+      tags: [Live Locations]
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LiveSharingToggleRequest' }
+      responses:
+        '200':
+          description: Updated live sharing status.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LiveLocationResponse' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+
+  /locations/live:
+    post:
+      summary: Upsert the caller's latest live location while SOS or normal sharing is active
+      operationId: upsertLiveLocation
+      tags: [Live Locations]
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LiveLocationUpsertRequest' }
+      responses:
+        '200':
+          description: Upserted latest location row.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LiveLocationResponse' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '422': { $ref: '#/components/responses/BadRequestError' }
+        '429': { $ref: '#/components/responses/RateLimitError' }
+
+  /locations/live/linked:
+    get:
+      summary: List latest live locations for users linked to the authenticated guardian
+      operationId: listLinkedLiveLocations
+      tags: [Live Locations]
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: Linked users with active incident summary and latest live location.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LinkedLiveLocationsResponse' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+
 components:
   securitySchemes:
     BearerAuth:
@@ -1116,6 +1186,62 @@ components:
         attempt_count: { type: integer, minimum: 0 }
         next_attempt_at: { type: string, format: date-time, nullable: true }
 
+    LiveSharingToggleRequest:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: { type: boolean }
+
+    LiveLocationUpsertRequest:
+      type: object
+      required: [latitude, longitude, recorded_at, mode]
+      properties:
+        latitude: { type: number, format: double, minimum: -90, maximum: 90 }
+        longitude: { type: number, format: double, minimum: -180, maximum: 180 }
+        accuracy_m: { type: number, format: float, minimum: 0, maximum: 100000, nullable: true }
+        recorded_at: { type: string, format: date-time }
+        mode: { type: string, enum: [normal, emergency] }
+        incident_id: { type: string, format: uuid, nullable: true }
+
+    LiveLocationResponse:
+      type: object
+      required: [user_id, mode, is_sharing, server_received_at, updated_at]
+      properties:
+        user_id: { type: string, format: uuid }
+        incident_id: { type: string, format: uuid, nullable: true }
+        mode: { type: string, enum: [off, normal, emergency] }
+        is_sharing: { type: boolean }
+        latitude: { type: number, format: double, nullable: true }
+        longitude: { type: number, format: double, nullable: true }
+        accuracy_m: { type: number, format: float, nullable: true }
+        recorded_at: { type: string, format: date-time, nullable: true }
+        server_received_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    LinkedUserLiveLocationItem:
+      type: object
+      required: [owner_id]
+      properties:
+        owner_id: { type: string, format: uuid }
+        display_name: { type: string, nullable: true }
+        phone_number: { type: string, nullable: true }
+        active_incident_id: { type: string, format: uuid, nullable: true }
+        active_incident_status: { type: string, nullable: true }
+        active_incident_trigger: { type: string, nullable: true }
+        active_incident_started_at: { type: string, format: date-time, nullable: true }
+        location:
+          allOf:
+            - $ref: '#/components/schemas/LiveLocationResponse'
+          nullable: true
+
+    LinkedLiveLocationsResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/LinkedUserLiveLocationItem' }
+
     GuardianRelationship:
       type: object
       required: [id, owner_id, guardian_id, priority, status]
@@ -1188,3 +1314,59 @@ components:
         state: { type: string, enum: [queued, provider_accepted, provider_failed] }
         attempt_count: { type: integer, minimum: 0 }
         next_attempt_at: { type: string, format: date-time, nullable: true }
+
+    LiveSharingToggleRequest:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: { type: boolean }
+
+    LiveLocationUpsertRequest:
+      type: object
+      required: [latitude, longitude, recorded_at, mode]
+      properties:
+        latitude: { type: number, format: double, minimum: -90, maximum: 90 }
+        longitude: { type: number, format: double, minimum: -180, maximum: 180 }
+        accuracy_m: { type: number, format: float, minimum: 0, maximum: 100000, nullable: true }
+        recorded_at: { type: string, format: date-time }
+        mode: { type: string, enum: [normal, emergency] }
+        incident_id: { type: string, format: uuid, nullable: true }
+
+    LiveLocationResponse:
+      type: object
+      required: [user_id, mode, is_sharing, server_received_at, updated_at]
+      properties:
+        user_id: { type: string, format: uuid }
+        incident_id: { type: string, format: uuid, nullable: true }
+        mode: { type: string, enum: [off, normal, emergency] }
+        is_sharing: { type: boolean }
+        latitude: { type: number, format: double, nullable: true }
+        longitude: { type: number, format: double, nullable: true }
+        accuracy_m: { type: number, format: float, nullable: true }
+        recorded_at: { type: string, format: date-time, nullable: true }
+        server_received_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    LinkedUserLiveLocationItem:
+      type: object
+      required: [owner_id]
+      properties:
+        owner_id: { type: string, format: uuid }
+        display_name: { type: string, nullable: true }
+        phone_number: { type: string, nullable: true }
+        active_incident_id: { type: string, format: uuid, nullable: true }
+        active_incident_status: { type: string, nullable: true }
+        active_incident_trigger: { type: string, nullable: true }
+        active_incident_started_at: { type: string, format: date-time, nullable: true }
+        location:
+          allOf:
+            - $ref: '#/components/schemas/LiveLocationResponse'
+          nullable: true
+
+    LinkedLiveLocationsResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/LinkedUserLiveLocationItem' }
