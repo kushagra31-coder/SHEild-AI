@@ -22,22 +22,14 @@ import { useAuth } from "../../src/context/AuthContext";
 import { SafetyMap } from "../../src/components/SafetyMap";
 import { EvidenceRecorderModal } from "../../src/components/EvidenceRecorderModal";
 import { LiveShareModal } from "../../src/components/LiveShareModal";
-import { ReportHazardModal } from "../../src/components/ReportHazardModal";
 import { generateSecureUUID } from "../../src/utils/uuid";
 import {
   emergencyContactsService,
   EmergencyContact,
   buildSOSBroadcastMessage,
-  sendWhatsAppToPhone,
   sendSMSToPhones,
 } from "../../src/services/emergency-contacts";
-import {
-  safetyRadarService,
-  AreaSafetyScore,
-  CrowdZone,
-  SafetyHazardReport,
-  DEFAULT_CROWD_ZONES
-} from "../../src/services/safety-radar";
+import { locationTrailService, TrailPoint } from "../../src/services/location-trail";
 
 export default function HomeScreen() {
   const router = useRouter();
@@ -47,14 +39,11 @@ export default function HomeScreen() {
   const [activeIncident, setActiveIncident] = useState<IncidentResponse | null>(null);
   const activeIncidentRef = useRef<IncidentResponse | null>(null);
 
-  // Safetipin & bSafe Modals & Data
+  // Modals & Live Travel Data
   const [showEvidenceModal, setShowEvidenceModal] = useState(false);
   const [showLiveShareModal, setShowLiveShareModal] = useState(false);
-  const [showReportHazardModal, setShowReportHazardModal] = useState(false);
-  const [crowdZones, setCrowdZones] = useState<CrowdZone[]>(DEFAULT_CROWD_ZONES);
-  const [hazards, setHazards] = useState<SafetyHazardReport[]>([]);
-  const [safetyScore, setSafetyScore] = useState<AreaSafetyScore | null>(null);
   const [emergencyContacts, setEmergencyContacts] = useState<EmergencyContact[]>([]);
+  const [locationTrail, setLocationTrail] = useState<TrailPoint[]>([]);
 
   // Developer Failure State Simulators
   const [noInternet, setNoInternet] = useState(false);
@@ -75,9 +64,6 @@ export default function HomeScreen() {
   const isSosFiringRef = useRef(false);
 
   useEffect(() => {
-    if (gpsActive) {
-      requestLocation();
-    }
     setupAccelerometer();
 
     // Initialize & load persistent offline outbox
@@ -87,19 +73,12 @@ export default function HomeScreen() {
     };
     initOutbox();
 
-    // Initialize Safetipin community hazards & area safety score
-    const initRadar = async () => {
-      const hz = await safetyRadarService.getCommunityHazards();
-      setHazards(hz);
-      if (location) {
-        const score = safetyRadarService.calculateAreaSafetyScore(location.latitude, location.longitude);
-        setSafetyScore(score);
-      }
-    };
-    initRadar();
-    emergencyContactsService.getContacts().then(setEmergencyContacts);
+    const unsubContacts = emergencyContactsService.subscribe(setEmergencyContacts);
+    const unsubTrail = locationTrailService.subscribe(setLocationTrail);
 
     return () => {
+      unsubContacts();
+      unsubTrail();
       if (soundRef.current) {
         soundRef.current.unloadAsync();
       }
@@ -107,6 +86,59 @@ export default function HomeScreen() {
       if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
     };
   }, []);
+
+  // Watch live GPS movement and trace travelled path whenever gpsActive is enabled
+  useEffect(() => {
+    let subscription: Location.LocationSubscription | null = null;
+    let isMounted = true;
+
+    const startWatching = async () => {
+      if (!gpsActive) return;
+      try {
+        const { status } = await Location.requestForegroundPermissionsAsync();
+        if (status !== "granted" || !isMounted) return;
+
+        const initial = await Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.High,
+        });
+        if (initial?.coords && isMounted) {
+          setLocation(initial.coords);
+          locationTrailService.addPoint({
+            latitude: initial.coords.latitude,
+            longitude: initial.coords.longitude,
+            accuracy: initial.coords.accuracy,
+          });
+        }
+
+        subscription = await Location.watchPositionAsync(
+          {
+            accuracy: Location.Accuracy.High,
+            distanceInterval: 8,
+            timeInterval: 4000,
+          },
+          (pos) => {
+            if (!isMounted || !pos?.coords) return;
+            setLocation(pos.coords);
+            locationTrailService.addPoint({
+              latitude: pos.coords.latitude,
+              longitude: pos.coords.longitude,
+              accuracy: pos.coords.accuracy,
+            });
+          }
+        );
+      } catch (e) {
+        console.log("Location watcher unavailable");
+      }
+    };
+
+    startWatching();
+    return () => {
+      isMounted = false;
+      if (subscription) {
+        subscription.remove();
+      }
+    };
+  }, [gpsActive]);
 
   // Sync outbox whenever connectivity is restored (noInternet toggled off)
   useEffect(() => {
@@ -163,20 +195,6 @@ export default function HomeScreen() {
     }
     return () => clearInterval(interval);
   }, [activeIncident, noInternet, gpsActive, location]);
-
-  const requestLocation = async () => {
-    try {
-      const { status } = await Location.requestForegroundPermissionsAsync();
-      if (status === "granted") {
-        const loc = await Location.getCurrentPositionAsync({
-          accuracy: Location.Accuracy.High
-        });
-        setLocation(loc.coords);
-      }
-    } catch (e) {
-      console.log("Location fetch default to fallback coordinates");
-    }
-  };
 
   const setupAccelerometer = async () => {
     await shakeDetector.start({
@@ -362,7 +380,7 @@ export default function HomeScreen() {
       <View style={styles.headerRow}>
         <View style={styles.brandContainer}>
           <Text style={styles.shieldIcon}>🛡️</Text>
-          <Text style={styles.brandTitle}>SHEild AI 2.0</Text>
+          <Text style={styles.brandTitle}>Citizen Safety</Text>
         </View>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           <TouchableOpacity onPress={() => router.push("/guardians" as any)} style={styles.guardiansLink}>
@@ -475,6 +493,7 @@ export default function HomeScreen() {
                   incidentId: activeIncident.id,
                   isSosActive: true,
                   senderName: userDisplayName,
+                  locationTrail,
                 });
                 await sendSMSToPhones(list.map((c) => c.phone), msg);
               }}
@@ -524,10 +543,10 @@ export default function HomeScreen() {
         </TouchableOpacity>
       </View>
 
-      {/* Live GPS Safety Radar Section */}
+      {/* Live GPS Map & Travelled Trace Section */}
       <View style={styles.radarSection}>
         <View style={styles.radarHeader}>
-          <Text style={styles.radarTitle}>▶ Live GPS Safety Radar</Text>
+          <Text style={styles.radarTitle}>▶ Live Map & Travelled Trace</Text>
           <TouchableOpacity
             onPress={() => router.push("/offline-maps" as any)}
             style={styles.offlineManageBtn}
@@ -541,22 +560,22 @@ export default function HomeScreen() {
           Coordinates: {location ? `${location.latitude.toFixed(4)}, ${location.longitude.toFixed(4)}` : "📍 Locating Device GPS..."}
         </Text>
         <Text style={styles.accuracyText}>
-          {location ? `Accuracy: ±${location.accuracy || 12} meters • Live GPS` : "Awaiting device satellite fix..."}
+          {location ? `Accuracy: ±${Math.round(location.accuracy || 12)}m • Trace: ${locationTrail.length} pts` : "Awaiting device satellite fix..."}
         </Text>
 
-        {/* Interactive OpenStreetMap & Safetipin Crowd Radar */}
+        {/* Native MapLibre Street Map + Travelled Location Trace */}
         <SafetyMap
           latitude={location?.latitude}
           longitude={location?.longitude}
           accuracy={location?.accuracy || 12}
-          crowdZones={crowdZones}
-          hazards={hazards}
+          locationTrail={locationTrail}
           isSosActive={!!activeIncident && activeIncident.status !== "resolved"}
-          height={280}
+          height={290}
           onOpenMapManager={() => router.push("/offline-maps" as any)}
+          onSendLocation={() => setShowLiveShareModal(true)}
         />
 
-        {/* bSafe & Safetipin Quick Action Buttons */}
+        {/* Quick Action Buttons */}
         <View style={styles.quickActionsBar}>
           <TouchableOpacity
             onPress={() => setShowEvidenceModal(true)}
@@ -564,7 +583,7 @@ export default function HomeScreen() {
             style={[styles.quickActionBtn, styles.evidenceBtn]}
           >
             <Text style={styles.quickActionIcon}>🎥</Text>
-            <Text style={styles.quickActionLabel}>bSafe Evidence</Text>
+            <Text style={styles.quickActionLabel}>Evidence</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -573,65 +592,27 @@ export default function HomeScreen() {
             style={[styles.quickActionBtn, styles.liveShareBtn]}
           >
             <Text style={styles.quickActionIcon}>📡</Text>
-            <Text style={styles.quickActionLabel}>Live Track Link</Text>
+            <Text style={styles.quickActionLabel}>Send Location</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
-            onPress={() => setShowReportHazardModal(true)}
+            onPress={() => {
+              Alert.alert("Clear Location Trace", "Reset your recorded travelled GPS trace?", [
+                { text: "Cancel", style: "cancel" },
+                {
+                  text: "Clear",
+                  style: "destructive",
+                  onPress: () => locationTrailService.clearTrail(),
+                },
+              ]);
+            }}
             activeOpacity={0.8}
             style={[styles.quickActionBtn, styles.pinHazardBtn]}
           >
-            <Text style={styles.quickActionIcon}>📍</Text>
-            <Text style={styles.quickActionLabel}>Pin Hazard</Text>
+            <Text style={styles.quickActionIcon}>🧹</Text>
+            <Text style={styles.quickActionLabel}>Clear Trace</Text>
           </TouchableOpacity>
         </View>
-
-        {/* My Safetipin Area Safety Score Card */}
-        {safetyScore && (
-          <View style={styles.safetyScoreCard}>
-            <View style={styles.safetyScoreHeader}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.safetyScoreTag}>MY SAFETIPIN • AREA SAFETY AUDIT</Text>
-                <Text style={styles.safetyScoreTitle}>
-                  {safetyScore.grade === "HIGHLY_SAFE"
-                    ? "🟢 Highly Safe Perimeter"
-                    : safetyScore.grade === "MODERATE_CAUTION"
-                    ? "🟡 Moderate Caution Zone"
-                    : "🔴 High Alert Zone"}
-                </Text>
-              </View>
-              <View style={styles.scoreBadgeCircle}>
-                <Text style={styles.scoreBadgeNum}>{safetyScore.score}</Text>
-                <Text style={styles.scoreBadgeMax}>/10</Text>
-              </View>
-            </View>
-
-            <Text style={styles.safetyScoreSummary}>{safetyScore.summary}</Text>
-
-            <View style={styles.safetyParamGrid}>
-              <View style={styles.paramItem}>
-                <Text style={styles.paramEmoji}>💡</Text>
-                <Text style={styles.paramLabel}>Lighting</Text>
-                <Text style={styles.paramVal}>{safetyScore.parameters.lighting}/10</Text>
-              </View>
-              <View style={styles.paramItem}>
-                <Text style={styles.paramEmoji}>👥</Text>
-                <Text style={styles.paramLabel}>Crowd Density</Text>
-                <Text style={styles.paramVal}>{safetyScore.parameters.crowdDensity}/10</Text>
-              </View>
-              <View style={styles.paramItem}>
-                <Text style={styles.paramEmoji}>👮</Text>
-                <Text style={styles.paramLabel}>Security/Police</Text>
-                <Text style={styles.paramVal}>{safetyScore.parameters.securityPresence}/10</Text>
-              </View>
-              <View style={styles.paramItem}>
-                <Text style={styles.paramEmoji}>🚶</Text>
-                <Text style={styles.paramLabel}>Feeling/Walk</Text>
-                <Text style={styles.paramVal}>{safetyScore.parameters.feeling}/10</Text>
-              </View>
-            </View>
-          </View>
-        )}
       </View>
 
       {/* 3-Second Cancellation Modal */}
@@ -675,25 +656,15 @@ export default function HomeScreen() {
         longitude={location?.longitude || 77.2090}
       />
 
-      {/* bSafe Real-Time Trusted Network Live Share Modal */}
+      {/* Real-Time Trusted Network Live Share & Trace Modal */}
       <LiveShareModal
         visible={showLiveShareModal}
         onClose={() => setShowLiveShareModal(false)}
         incidentId={activeIncident?.id}
         isSosActive={!!activeIncident && activeIncident.status !== "resolved"}
+        locationTrail={locationTrail}
         latitude={location?.latitude || 28.6139}
         longitude={location?.longitude || 77.2090}
-      />
-
-      {/* My Safetipin Community Hazard Pinning Modal */}
-      <ReportHazardModal
-        visible={showReportHazardModal}
-        onClose={() => setShowReportHazardModal(false)}
-        latitude={location?.latitude || 28.6139}
-        longitude={location?.longitude || 77.2090}
-        onHazardReported={(newHazard) => {
-          setHazards((prev) => [newHazard, ...prev]);
-        }}
       />
     </ScrollView>
   );

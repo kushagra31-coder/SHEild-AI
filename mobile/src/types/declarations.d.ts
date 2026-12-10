@@ -19,8 +19,15 @@ declare module 'expo-location' {
     };
     timestamp: number;
   }
+  export interface LocationSubscription {
+    remove(): void;
+  }
   export function requestForegroundPermissionsAsync(): Promise<{ status: string }>;
   export function getCurrentPositionAsync(options?: { accuracy?: Accuracy }): Promise<LocationObject>;
+  export function watchPositionAsync(
+    options: { accuracy?: Accuracy; timeInterval?: number; distanceInterval?: number },
+    callback: (location: LocationObject) => void
+  ): Promise<LocationSubscription>;
 }
 
 declare module 'expo-av' {

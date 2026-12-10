@@ -42,10 +42,11 @@ export function getEffectiveMapConfig(): OfflineMapProviderConfig {
   const customUrl = process.env.EXPO_PUBLIC_MAP_STYLE_URL?.trim();
   const apiKey = process.env.EXPO_PUBLIC_MAP_API_KEY?.trim();
 
-  let styleUrl = "https://demotiles.maplibre.org/style.json";
-  let providerName = "MapLibre Demotiles (Fallback - MaxZoom 6)";
-  let isProductionProvider = false;
-  let attribution = "© OpenStreetMap contributors, © MapLibre";
+  // Default to OpenFreeMap Liberty (full street-level OpenStreetMap vector tiles, zero API key required)
+  let styleUrl = "https://tiles.openfreemap.org/styles/liberty";
+  let providerName = "OpenFreeMap Liberty (Street Vector - Free)";
+  let isProductionProvider = true;
+  let attribution = "© OpenFreeMap, © OpenMapTiles, © OpenStreetMap contributors";
 
   if (customUrl) {
     styleUrl = customUrl;
@@ -66,6 +67,10 @@ export function getEffectiveMapConfig(): OfflineMapProviderConfig {
     providerName = "Stadia Maps";
     isProductionProvider = true;
     attribution = "© Stadia Maps, © OpenMapTiles, © OpenStreetMap contributors";
+  } else if (styleUrl.includes("openfreemap.org")) {
+    providerName = "OpenFreeMap Liberty (Street Vector - Free)";
+    isProductionProvider = true;
+    attribution = "© OpenFreeMap, © OpenMapTiles, © OpenStreetMap contributors";
   } else if (styleUrl.includes("demotiles.maplibre.org")) {
     providerName = "MapLibre Demotiles (Fallback - MaxZoom 6)";
     isProductionProvider = false;

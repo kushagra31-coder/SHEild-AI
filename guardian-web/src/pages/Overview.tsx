@@ -91,7 +91,7 @@ export const Overview: React.FC<OverviewProps> = ({
       {/* Sync Status Bar */}
       <LatticeLoader
         status={backendHealthy ? "success" : "error"}
-        label="Connected to SHEild AI FastAPI Gateway & FCM Realtime Sync"
+        label="Connected to Citizen Safety FastAPI Gateway & FCM Realtime Sync"
       />
 
       {/* Bento Grid */}
